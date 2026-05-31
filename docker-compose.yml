@@ -1,0 +1,73 @@
+version: "3.8"
+
+services:
+  # 1. 关系型数据库（平台主线）
+  postgres:
+    image: postgres:15
+    container_name: land-postgres
+    environment:
+      POSTGRES_USER: ${DB_USER:-land_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-land_password}
+      POSTGRES_DB: ${DB_NAME:-land_db}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - ./storage/postgres/init:/docker-entrypoint-initdb.d
+      - ./storage/postgres/data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-land_user} -d ${DB_NAME:-land_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. 缓存与消息队列
+  redis:
+    image: redis:7
+    container_name: land-redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - ./storage/redis/data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 3. 对象存储
+  minio:
+    image: minio/minio:latest
+    container_name: land-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - ./storage/minio/data:/data
+      - ./storage/minio/config:/root/.minio
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 4. 后台训练节点（平台扩展）
+  trainer:
+    build: ./backend
+    container_name: land-trainer
+    command: ["python", "-m", "app.workers.trainer_worker"]
+    env_file:
+      - .env
+    depends_on:
+      - postgres
+      - redis
+      - minio
+
+volumes:
+  postgres-data:
+  redis-data:
+  minio-data:
